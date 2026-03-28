@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="UTF-8">
+<title>Evidencija sati</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  background: #fff176;
+  padding: 15px;
+  max-width: 480px;
+  margin: auto;
+}
+
+h2 { text-align: center; }
+label { font-weight: 600; }
+input, button {
+  width: 100%;
+  padding: 12px;
+  margin: 8px 0;
+  font-size: 16px;
+  border-radius: 10px;
+  border: 1px solid #ccc;
+}
+button {
+  background: #43a047;
+  color: white;
+  border: none;
+  font-weight: bold;
+}
+ul { padding: 0; }
+li {
+  list-style: none;
+  background: white;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.total {
+  margin-top: 15px;
+  padding: 12px;
+  background: #e9f0ff;
+  border-radius: 12px;
+  text-align: center;
+  font-weight: bold;
+}
+
+/* MODAL ZA BRISANJE */
+.modal-overlay {
+  position: fixed;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  background: rgba(0,0,0,0.4);
+  display: none;
+  justify-content: center;
+  align-items: center;
+}
+.modal {
+  background: white;
+  padding: 20px;
+  border-radius: 14px;
+  width: 90%;
+  max-width: 320px;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+.modal p { margin-bottom: 15px; font-weight: 600; }
+.modal-buttons { display: flex; gap: 10px; justify-content: center; }
+.modal-buttons button { width: auto; padding: 10px 14px; border-radius: 10px; }
+.btn-cancel { background: #9e9e9e; }
+.btn-delete { background: #e53935; }
+</style>
+</head>
+<body>
+
+<div id="imeScreen">
+  <h2>Unesite svoje ime: </h2>
+  <input type="text" id="imeInput">
+  <button onclick="spremiIme()">Spremi</button>
+</div>
+
+<div id="app" style="display: none;">
+
+  <!-- Ekran za unos lozinke -->
+  <div id="loginScreen">
+    <h2 id="pozdrav">Dobrodošao, </h2>
+    <label>Lozinka:</label>
+    <input type="password" id="lozinkaInput">
+    <button onclick="provjeriLozinku()">Ulaz</button>
+  </div>
+
+  <!-- Ekran za evidenciju -->
+  <div id="sadrzaj" style="display: none;">
+    <h2>Evidencija radnih sati</h2>
+    <label>Datum:</label>
+    <input type="date" id="date">
+    <label>Početak rada:</label>
+    <input type="time" id="startTime">
+    <label>Kraj rada:</label>
+    <input type="time" id="endTime">
+
+    <!-- PUB opcije -->
+    <div id="pubOptions" style="display:none; margin-bottom:10px;">
+      <label><input type="checkbox" id="nocniSat"> Noćni sat</label>
+      <label><input type="checkbox" id="blagdan"> Blagdan</label>
+    </div>
+
+    <button onclick="saveEntry()">Spremi</button>
+    <h3>Unosi za mjesec</h3>
+    <ul id="list"></ul>
+    <div class="total" id="totalHours">Ukupno sati: 0</div>
+    <button onclick="odjava()" style="background:#e53935; color:white; margin-top:10px;">Odjava</button>
+  </div>
+
+  <!-- MODAL -->
+  <div class="modal-overlay" id="deleteModal" style="display:none;">
+    <div class="modal">
+      <p id="modalText">Jeste li sigurni da želite ukloniti ovaj dan?</p>
+      <div class="modal-buttons">
+        <button class="btn-cancel" onclick="closeModal()">Odustani</button>
+        <button class="btn-delete" onclick="confirmDelete()">Obriši</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let aktivni= "";
+let ime = localStorage.getItem("ime");
+let entriesKBC = JSON.parse(localStorage.getItem("entriesKBC")) || [];
+let entriesPUB = JSON.parse(localStorage.getItem("entriesPUB")) || [];
+const HOURLY_RATE = 6.56;
+let deleteTarget = null;
+
+const today = new Date().toISOString().slice(0, 10);
+document.getElementById("date").value = today;
+
+function calculateHours(start, end) {
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+  let startMin = sh * 60 + sm;
+  let endMin = eh * 60 + em;
+  if (endMin < startMin) endMin += 24*60;
+  return (endMin - startMin)/60;
+}
+
+function saveEntry() {
+  const date = document.getElementById("date").value;
+  const start = document.getElementById("startTime").value;
+  const end = document.getElementById("endTime").value;
+
+  if (!date || !start || !end) { alert("Upiši datum, početak i kraj rada."); return; }
+
+  let hours = calculateHours(start, end);
+  let nocniHours = 0;
+  let multiplier = 1;
+  let normalHours = hours;
+
+  let nocniSat = document.getElementById("nocniSat")?.checked;
+  let blagdan = document.getElementById("blagdan")?.checked;
+
+  if (aktivni === "PUB") {
+    if (nocniSat) {
+      // Računaj sate između 22-6
+      for (let i=0;i<hours;i++) {
+        let h = (parseInt(start.split(":")[0])+i)%24;
+        if (h>=22 || h<6) nocniHours+=1;
+      }
+      normalHours = hours - nocniHours;
+    }
+    if (blagdan) multiplier = 1.5;
+  }
+
+  let novi = {
+    date,
+    hours: parseFloat(normalHours.toFixed(2)),
+    nocniHours: parseFloat(nocniHours.toFixed(2)),
+    timeRange: `${start}-${end}`,
+    blagdan: blagdan,
+    multiplier: multiplier
+  };
+
+  if (aktivni==="KBC") { entriesKBC.push(novi); localStorage.setItem("entriesKBC",JSON.stringify(entriesKBC)); }
+  else { entriesPUB.push(novi); localStorage.setItem("entriesPUB",JSON.stringify(entriesPUB)); }
+
+  document.getElementById("startTime").value="";
+  document.getElementById("endTime").value="";
+
+  renderMonth();
+}
+
+function deleteEntry(date, timeRange) {
+  deleteTarget = { date, timeRange };
+  document.getElementById("modalText").textContent = `Jeste li sigurni da želite ukloniti unos za ${date}?`;
+  document.getElementById("deleteModal").style.display = "flex";
+}
+
+function closeModal() {
+  document.getElementById("deleteModal").style.display="none";
+  deleteTarget=null;
+}
+
+function confirmDelete() {
+  if (!deleteTarget) return;
+  if (aktivni==="KBC") entriesKBC = entriesKBC.filter(e => !(e.date===deleteTarget.date && e.timeRange===deleteTarget.timeRange));
+  else entriesPUB = entriesPUB.filter(e => !(e.date===deleteTarget.date && e.timeRange===deleteTarget.timeRange));
+
+  localStorage.setItem("entriesKBC", JSON.stringify(entriesKBC));
+  localStorage.setItem("entriesPUB", JSON.stringify(entriesPUB));
+  closeModal();
+  renderMonth();
+}
+
+function renderMonth() {
+  const list = document.getElementById("list");
+  list.innerHTML="";
+  const selectedDate = document.getElementById("date").value || today;
+  const month = selectedDate.slice(0,7);
+  let total = 0;
+  let lista = aktivni==="KBC"?entriesKBC:entriesPUB;
+
+  lista.filter(e=>e.date.startsWith(month)).forEach(e=>{
+    total += e.hours*e.multiplier + e.nocniHours*1.5;
+    const li=document.createElement("li");
+    const textLabel=`${e.date} – ${e.timeRange} | ${e.hours}h`+
+                    (e.nocniHours? `+ noćni rad: ${e.nocniHours}h`:"")+
+                    (e.blagdan? ", Blagdan":"");
+    const span=document.createElement("span");
+    span.textContent=textLabel;
+    const delBtn=document.createElement("button");
+    delBtn.textContent="❌";
+    delBtn.style.background="transparent";
+    delBtn.style.border="none";
+    delBtn.style.fontSize="18px";
+    delBtn.onclick=()=>deleteEntry(e.date,e.timeRange);
+    li.appendChild(span);
+    li.appendChild(delBtn);
+    list.appendChild(li);
+  });
+
+  const earnings=(total*HOURLY_RATE).toFixed(2);
+  document.getElementById("totalHours").textContent=`Ukupno sati za ${month}: ${total.toFixed(2)} h | Ukupno: €${earnings}`;
+}
+
+document.getElementById("date").addEventListener("change", renderMonth);
+renderMonth();
+
+window.onload=function(){
+  if (ime){
+    document.getElementById("imeScreen").style.display="none";
+    document.getElementById("app").style.display="block";
+    document.getElementById("loginScreen").style.display="block";
+    document.getElementById("pozdrav").textContent="Dobrodošao, "+ime;
+  }
+};
+
+function spremiIme(){
+  let input=document.getElementById("imeInput").value;
+  if(input!==""){
+    localStorage.setItem("ime",input);
+    document.getElementById("imeScreen").style.display="none";
+    document.getElementById("app").style.display="block";
+    document.getElementById("loginScreen").style.display="block";
+    document.getElementById("pozdrav").textContent="Dobrodošao, "+input;
+  }
+}
+
+function provjeriLozinku(){
+  let lozinka=document.getElementById("lozinkaInput").value;
+  if(lozinka==="KBC") { aktivni="KBC"; document.getElementById("pubOptions").style.display="none"; }
+  else if(lozinka==="PUB") { aktivni="PUB"; document.getElementById("pubOptions").style.display="block"; }
+  else { alert("Pogrešna lozinka"); return; }
+
+  document.getElementById("loginScreen").style.display="none";
+  document.getElementById("sadrzaj").style.display="block";
+  document.getElementById("list").innerHTML="";
+  document.getElementById("startTime").value="";
+  document.getElementById("endTime").value="";
+  renderMonth();
+}
+
+function odjava(){
+  aktivni="";
+  document.getElementById("sadrzaj").style.display="none";
+  document.getElementById("loginScreen").style.display="block";
+  document.getElementById("lozinkaInput").value="";
+  document.getElementById("startTime").value="";
+  document.getElementById("endTime").value="";
+  document.getElementById("list").innerHTML="";
+}
+</script>
+
+</body>
+</html>
